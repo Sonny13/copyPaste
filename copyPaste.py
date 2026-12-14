@@ -2,7 +2,8 @@
 #Description-Copy Paste Components and bodies between documents.
 # Author-Patrick Rainsberry
 # Description-Directly publish to copyPaste
-# Fixed for Fusion 360 Version 2026 (Build v.2707.1.23 (30. November)) ny Fabian Sonnleitner
+# Fixed for Fusion 360 Version 2026 (Build v.2707.1.23 (30. November)) by Fabian Sonnleitner
+# Further usabillity improvements by Fabian Sonnleitner
 
 # Referenced heavily from: https://github.com/boboman/Octonomous/blob/master/Octonomous.py
 
@@ -179,7 +180,7 @@ class FusionCopyCreatedEventHandler(adsk.core.CommandCreatedEventHandler):
 #            selectionInput.addSelectionFilter('Occurrences')
 #            selectionInput.addSelectionFilter('RootComponents')
             selectionInput.addSelectionFilter('SolidBodies')
-            selectionInput.setSelectionLimits(0);
+            selectionInput.setSelectionLimits(1, 0);
 
             cmd.commandCategoryName = 'fusionCopy'
             cmd.setDialogInitialSize(500, 300)
@@ -281,18 +282,17 @@ def run(context):
         FusionCopyButtonDef.commandCreated.add(onCopyCreated)
         handlers.append(onCopyCreated)
 
-        # Find the "ADD-INS" panel for the solid and the surface workspaces.
-        solidPanel = ui.allToolbarPanels.itemById('SolidScriptsAddinsPanel')
-        surfacePanel = ui.allToolbarPanels.itemById('SurfaceScriptsAddinsPanel')
-
-        # Add a button for the "Request Quotes" command into both panels.
-        # Fix for newer Fusion 360 Versions:
-        def addControl(panel, cmdDef):
-           if panel and not panel.controls.itemById(cmdDef.id):
-               panel.controls.addCommand(cmdDef, '', False)
-        for panel in (solidPanel, surfacePanel):
-           addControl(panel, FusionCopyButtonDef)
-           addControl(panel, FusionPasteButtonDef)
+        ws = ui.workspaces.itemById('FusionSolidEnvironment')
+        tab = ws.toolbarTabs.itemById('SolidTab')   # Dienstprogramme
+        panel = tab.toolbarPanels.itemById('CopyPastePanel')
+        if not panel:
+            panel = tab.toolbarPanels.add('CopyPastePanel', 'Copy / Paste')
+        for d in (FusionCopyButtonDef, FusionPasteButtonDef):
+            ctrl = panel.controls.itemById(d.id)
+            if not ctrl:
+                ctrl = panel.controls.addCommand(d)
+            ctrl.isPromoted = True
+            ctrl.isPromotedByDefault = True
 
 
     except:
@@ -300,25 +300,32 @@ def run(context):
             ui.messageBox('Failed:\n{}'.format(traceback.format_exc()))
 
 def stop(context):
-    ui = None
-    try:
-        app = adsk.core.Application.get()
-        ui  = app.userInterface
-
-        if ui.commandDefinitions.itemById('CopyButtonID'):
-            ui.commandDefinitions.itemById('CopyButtonID').deleteMe()
-        if ui.commandDefinitions.itemById('PasteButtonID'):
-            ui.commandDefinitions.itemById('PasteButtonID').deleteMe()
-
-        # Find the controls in the solid and surface panels and delete them.for panelId in ('SolidScriptsAddinsPanel', 'SurfaceScriptsAddinsPanel'):
-        # Fix for newer Fusion 360 Versions:
-        panel = ui.allToolbarPanels.itemById(panelId)
-        if panel:
-            for ctrlId in ('CopyButtonID', 'PasteButtonID'):
-                cntrl = panel.controls.itemById(ctrlId)
-                if cntrl:
-                    cntrl.deleteMe()
-
-    except:
-        if ui:
-            ui.messageBox('Failed:\n{}'.format(traceback.format_exc()))
+   ui = None
+   try:
+       app = adsk.core.Application.get()
+       ui = app.userInterface
+       # Neues Panel im Dienstprogramme-Tab entfernen
+       ws = ui.workspaces.itemById('FusionSolidEnvironment')
+       tab = ws.toolbarTabs.itemById('ToolsTab')
+       panel = tab.toolbarPanels.itemById('CopyPastePanel')
+       if panel:
+           for cid in ('CopyButtonID', 'PasteButtonID'):
+               c = panel.controls.itemById(cid)
+               if c:
+                   c.deleteMe()
+           panel.deleteMe()
+       # Reste aus dem alten Zusatzmodule-Panel entfernen
+       for pid in ('SolidScriptsAddinsPanel', 'SurfaceScriptsAddinsPanel'):
+           p = ui.allToolbarPanels.itemById(pid)
+           if p:
+               for cid in ('CopyButtonID', 'PasteButtonID'):
+                   c = p.controls.itemById(cid)
+                   if c:
+                       c.deleteMe()
+       for defId in ('CopyButtonID', 'PasteButtonID'):
+           d = ui.commandDefinitions.itemById(defId)
+           if d:
+               d.deleteMe()
+   except:
+       if ui:
+           ui.messageBox('Failed:\n{}'.format(traceback.format_exc()))

@@ -17,6 +17,9 @@ import os
 handlers = []
 
 resultFilename = ''
+pastedBodies = ''
+MOVE_EVENT_ID = 'copyPasteStartMove'
+customEvent = None
 
 
 # Creates directory and returns file name for settings file
@@ -64,31 +67,31 @@ def getTempComponent(tempBodies):
 
     return tempOccurance
 
-def pasteBodies(filename, pasteComponent):
-
-    app = adsk.core.Application.get()
-    product = app.activeProduct
-    design = adsk.fusion.Design.cast(product)
-    rootComp = design.rootComponent
-
-    # Get import manager
-    importManager = app.importManager
-    stpFileName = filename
-    stpOptions = importManager.createSTEPImportOptions(stpFileName)
-
-    temp2Occurence = rootComp.occurrences.addNewComponent(adsk.core.Matrix3D.create())
-    # Import step file to root component
-    importManager.importToTarget(stpOptions, temp2Occurence.component)
-
-    base_ = pasteComponent.features.baseFeatures.add()
-
-    if base_.startEdit():
-
-        for body in temp2Occurence.component.occurrences.item(0).component.bRepBodies:
-            pasteComponent.bRepBodies.add(body, base_)
-        base_.finishEdit()
-
-    temp2Occurence.deleteMe()
+def pasteBodies(filename):
+   app = adsk.core.Application.get()
+   design = adsk.fusion.Design.cast(app.activeProduct)
+   rootComp = design.rootComponent
+   if not os.path.exists(filename):
+       raise RuntimeError('Nothing copied yet: ' + filename)
+   importManager = app.importManager
+   stpOptions = importManager.createSTEPImportOptions(filename)
+   tempOcc = rootComp.occurrences.addNewComponent(adsk.core.Matrix3D.create())
+   importManager.importToTarget(stpOptions, tempOcc.component)
+   parametric = design.designType == adsk.fusion.DesignTypes.ParametricDesignType
+   base_ = None
+   if parametric:
+       base_ = rootComp.features.baseFeatures.add()
+       base_.startEdit()
+   newBodies = []
+   for body in tempOcc.component.occurrences.item(0).component.bRepBodies:
+       if parametric:
+           newBodies.append(rootComp.bRepBodies.add(body, base_))
+       else:
+           newBodies.append(rootComp.bRepBodies.add(body))
+   if parametric:
+       base_.finishEdit()
+   tempOcc.deleteMe()
+   return newBodies
 
 # Get the current values of the command inputs.
 def getCopyInputs(inputs):
@@ -109,22 +112,6 @@ def getCopyInputs(inputs):
         if ui:
             ui.messageBox('Failed:\n{}'.format(traceback.format_exc()))
 
-def getPasteInputs(inputs):
-
-    try:
-        selection_input = inputs.itemById('pasteSelectionInput')
-        pasteComponent = selection_input.selection(0).entity
-
-        if pasteComponent.objectType == adsk.fusion.Occurrence.classType():
-            pasteComponent = pasteComponent.component
-
-        return pasteComponent
-
-    except:
-        app = adsk.core.Application.get()
-        ui = app.userInterface
-        if ui:
-            ui.messageBox('Failed:\n{}'.format(traceback.format_exc()))
 
 # Define the event handler for when the copyPaste command is executed
 class FusionCopyExecutedEventHandler(adsk.core.CommandEventHandler):
@@ -192,68 +179,74 @@ class FusionCopyCreatedEventHandler(adsk.core.CommandCreatedEventHandler):
             if ui:
                 ui.messageBox('Failed:\n{}'.format(traceback.format_exc()))
 
-# Define the event handler for when the copyPaste command is executed
 class FusionPasteExecutedEventHandler(adsk.core.CommandEventHandler):
-    def __init__(self):
-        super().__init__()
-    def notify(self, args):
+   def __init__(self):
+       super().__init__()
+   def notify(self, args):
+       ui = None
+       try:
+           global pastedBodies
+           app = adsk.core.Application.get()
+           ui = app.userInterface
+           pastedBodies = pasteBodies(getFileName())
+       except:
+           if ui:
+               ui.messageBox('Failed:\n{}'.format(traceback.format_exc()))
 
-        ui = []
-        try:
-            global resultFilename
-            app = adsk.core.Application.get()
-            ui  = app.userInterface
+class FusionPasteDestroyEventHandler(adsk.core.CommandEventHandler):
+   def __init__(self):
+       super().__init__()
+   def notify(self, args):
+       ui = None
+       try:
+           app = adsk.core.Application.get()
+           ui = app.userInterface
+           if pastedBodies:
+               app.fireCustomEvent(MOVE_EVENT_ID)
+       except:
+           if ui:
+               ui.messageBox('Failed:\n{}'.format(traceback.format_exc()))
 
-            # Get the inputs.
-            inputs = args.command.commandInputs
-            pasteComponent = getPasteInputs(inputs)
-            filename = getFileName()
-            pasteBodies(filename, pasteComponent)
-
-
-
-        except:
-            if ui:
-                ui.messageBox('Failed:\n{}'.format(traceback.format_exc()))
-
-
-# Define the event handler for when the copyPaste command is run by the user.
 class FusionPasteCreatedEventHandler(adsk.core.CommandCreatedEventHandler):
-    def __init__(self):
-        super().__init__()
-    def notify(self, args):
-        ui = []
-        try:
-            app = adsk.core.Application.get()
-            ui  = app.userInterface
+   def __init__(self):
+       super().__init__()
+   def notify(self, args):
+       ui = None
+       try:
+           app = adsk.core.Application.get()
+           ui = app.userInterface
+           cmd = args.command
+           cmd.isExecutedWhenPreEmpted = False
+           onExecute = FusionPasteExecutedEventHandler()
+           cmd.execute.add(onExecute)
+           handlers.append(onExecute)
+           onDestroy = FusionPasteDestroyEventHandler()
+           cmd.destroy.add(onDestroy)
+           handlers.append(onDestroy)
+           # no inputs -> Fusion runs the command immediately, no dialog
+       except:
+           if ui:
+               ui.messageBox('Failed:\n{}'.format(traceback.format_exc()))
 
-            # Connect to the command executed event.
-            cmd = args.command
-            cmd.isExecutedWhenPreEmpted = False
-
-            onExecute = FusionPasteExecutedEventHandler()
-            cmd.execute.add(onExecute)
-            handlers.append(onExecute)
-
-            # Define the inputs.
-            inputs = cmd.commandInputs
-
-
-            selectionInput = inputs.addSelectionInput('pasteSelectionInput', 'Selection', 'Select the component to copy' )
-            selectionInput.addSelectionFilter('Occurrences')
-#            selectionInput.addSelectionFilter('RootComponents')
-#            selectionInput.addSelectionFilter('SolidBodies')
-            selectionInput.setSelectionLimits(1);
-
-            cmd.commandCategoryName = 'fusionPaste'
-            cmd.setDialogInitialSize(500, 300)
-            cmd.setDialogMinimumSize(300, 300)
-
-            cmd.okButtonText = 'Ok'
-
-        except:
-            if ui:
-                ui.messageBox('Failed:\n{}'.format(traceback.format_exc()))
+class StartMoveEventHandler(adsk.core.CustomEventHandler):
+   def __init__(self):
+       super().__init__()
+   def notify(self, args):
+       ui = None
+       try:
+           global pastedBodies
+           app = adsk.core.Application.get()
+           ui = app.userInterface
+           bodies = pastedBodies
+           pastedBodies = []
+           if bodies:
+               ui.activeSelections.clear()
+               for b in bodies:
+                   ui.activeSelections.add(b)
+               ui.commandDefinitions.itemById('FusionMoveCommand').execute()
+       except:
+           if ui:
+               ui.messageBox('Failed:\n{}'.format(traceback.format_exc()))
 
 # Main Definition
 def run(context):
@@ -262,6 +255,16 @@ def run(context):
     try:
         app = adsk.core.Application.get()
         ui  = app.userInterface
+
+        global customEvent
+        try:
+            app.unregisterCustomEvent(MOVE_EVENT_ID)
+        except:
+            pass
+        customEvent = app.registerCustomEvent(MOVE_EVENT_ID)
+        onMove = StartMoveEventHandler()
+        customEvent.add(onMove)
+        handlers.append(onMove)
 
         if ui.commandDefinitions.itemById('CopyButtonID'):
             ui.commandDefinitions.itemById('CopyButtonID').deleteMe()
@@ -272,12 +275,12 @@ def run(context):
         # Get the CommandDefinitions collection.
         cmdDefs = ui.commandDefinitions
 
-        FusionPasteButtonDef = cmdDefs.addButtonDefinition('PasteButtonID', 'Paste Bodies', 'tooltip', './resources')
+        FusionPasteButtonDef = cmdDefs.addButtonDefinition('PasteButtonID', 'Paste Bodies', 'Paste clipboard in active file', './resources_paste')
         onPasteCreated = FusionPasteCreatedEventHandler()
         FusionPasteButtonDef.commandCreated.add(onPasteCreated)
         handlers.append(onPasteCreated)
 
-        FusionCopyButtonDef = cmdDefs.addButtonDefinition('CopyButtonID', 'Copy Bodies', 'tooltip', './resources')
+        FusionCopyButtonDef = cmdDefs.addButtonDefinition('CopyButtonID', 'Copy Bodies', 'Copy one or multiple bodies', './resources')
         onCopyCreated = FusionCopyCreatedEventHandler()
         FusionCopyButtonDef.commandCreated.add(onCopyCreated)
         handlers.append(onCopyCreated)
@@ -304,6 +307,12 @@ def stop(context):
    try:
        app = adsk.core.Application.get()
        ui = app.userInterface
+
+       try:
+           app.unregisterCustomEvent(MOVE_EVENT_ID)
+       except:
+           pass
+
        # Neues Panel im Dienstprogramme-Tab entfernen
        ws = ui.workspaces.itemById('FusionSolidEnvironment')
        tab = ws.toolbarTabs.itemById('ToolsTab')

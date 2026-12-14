@@ -7,7 +7,7 @@
 		"":	"Copy Paste Components and bodies between documents."
 	},
 	"version":	"",
-	"runOnStartup":	false,
+	"runOnStartup":	true,
 	"supportedOS":	"windows|mac",
 	"editEnabled":	true
 }
